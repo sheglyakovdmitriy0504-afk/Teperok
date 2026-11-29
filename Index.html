@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Тихий Дон: Шукшинский утёс</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#1a1510; color:#f0e0c0; font-family:Georgia, serif;
+         overflow:hidden; display:flex; justify-content:center; align-items:center; height:100vh; }
+  #game { position:relative; width:1100px; height:700px; border:4px solid #6b4f2a;
+          border-radius:12px; box-shadow:0 0 40px rgba(0,0,0,.8); overflow:hidden; background:#000; }
+  canvas { display:block; }
+  #hud { position:absolute; top:0; left:0; right:0; height:36px; background:rgba(0,0,0,.8);
+         display:flex; align-items:center; padding:0 14px; font-size:14px; gap:16px;
+         pointer-events:none; border-bottom:1px solid #6b4f2a; }
+  #hud span { color:#ffe9a0; text-shadow: 1px 1px 2px #000; }
+  #hint { position:absolute; bottom:6px; left:10px; font-size:12px; color:#ffe9a0;
+          background:rgba(0,0,0,.7); padding:5px 9px; border-radius:6px; pointer-events:none; }
+  #msg { position:absolute; top:42px; left:50%; transform:translateX(-50%);
+         text-align:center; pointer-events:none; font-size:16px;
+         text-shadow:0 0 6px #000; line-height:1.4; font-weight:bold; }
+</style>
+</head>
+<body>
+<div id="game">
+  <canvas id="cv" width="1100" height="700"></canvas>
+  <div id="hud"></div>
+  <div id="msg"></div>
+  <div id="hint">
+    ПРОБЕЛ — заброс · 1 наживка · 2 рынок · 4 магазин · R радио · N след. трек
+  </div>
+</div>
+
+<script>
+// ================= КАНВАС =================
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+let mouseX = 0, mouseY = 0;
+
+// ================= РАДИО =================
+const RADIO_TRACKS = [
+  { name: "🎵 Ойся ты ойся",           type: "fast",   base: 261.63 },
+  { name: "🎵 Не для меня",            type: "slow",   base: 220.00 },
+  { name: "🎵 Любо, братцы, любо",     type: "march",  base: 293.66 },
+  { name: "🎵 По Дону гуляет",         type: "folk",   base: 246.94 },
+  { name: "🎵 Всколыхнулся Дон",       type: "slow",   base: 196.00 },
+  { name: "🎵 Чёрный ворон",           type: "dark",   base: 164.81 },
+  { name: "🎵 Казачья колыбельная",    type: "soft",   base: 329.63 },
+  { name: "🎵 Всадники-други",         type: "march",  base: 349.23 },
+  { name: "🎵 У Дона, у Дона",         type: "folk",   base: 277.18 },
+  { name: "🎵 Ветер с Дона",           type: "fast",   base: 311.13 }
+];
+
+let radioOn = false, currentTrack = 0, audioCtx = null, synthInterval = null, radioMsgTimer = 0;
+
+function toggleRadio() {
+  radioOn = !radioOn;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (radioOn) playTrack(); else stopTrack();
+}
+
+function nextTrack() {
+  currentTrack = (currentTrack + 1) % RADIO_TRACKS.length;
+  radioMsgTimer = 180;
+  if (radioOn) playTrack();
+}
+
+function playTrack() {
+  stopTrack();
+  const track = RADIO_TRACKS[currentTrack];
+  let notes = [], tempo = 500, waveType = "triangle";
+  if (track.type === "fast") { notes = [0, 3, 5, 7, 10]; tempo = 250; waveType = "sawtooth"; }
+  else if (track.type === "slow") { notes = [0, 2, 3, 7]; tempo = 800; waveType = "sine"; }
+  else if (track.type === "march") { notes = [0, 3, 7, 12]; tempo = 400; waveType = "square"; }
+  else if (track.type === "folk") { notes = [0, 4, 7, 9]; tempo = 350; waveType = "triangle"; }
+  else if (track.type === "dark") { notes = [0, 1, 5, 8]; tempo = 900; waveType = "sine"; }
+  else { notes = [0, 7, 12]; tempo = 600; waveType = "sine"; }
+
+  let noteIdx = 0;
+  synthInterval = setInterval(() => {
+    if (!radioOn) return;
+    const semitone = notes[noteIdx % notes.length];
+    const freq = track.base * Math.pow(2, semitone / 12);
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = waveType; osc.frequency.value = freq;
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    gain.gain.setValueAtTime(0, audioCtx.currentTime);
+    gain.gain.linearRampToValueAtTime(0.04, audioCtx.currentTime + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + tempo/1000);
+    osc.start(); osc.stop(audioCtx.currentTime + tempo/1000);
+    if (noteIdx % 4 === 0) {
+        const bassOsc = audioCtx.createOscillator(), bassGain = audioCtx.createGain();
+        bassOsc.type = "sine"; bassOsc.frequency.value = freq / 2;
+        bassOsc.connect(bassGain); bassGain.connect(audioCtx.destination);
+        bassGain.gain.setValueAtTime(0, audioCtx.currentTime);
+        bassGain.gain.linearRampToValueAtTime(0.06, audioCtx.currentTime + 0.1);
+        bassGain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
+        bassOsc.start(); bassOsc.stop(audioCtx.currentTime + 0.6);
+    }
+    noteIdx++;
+  }, tempo);
+}
+function stopTrack() { if (synthInterval) { clearInterval(synthInterval); synthInterval = null; } }
+
+// ================= ДАННЫЕ =================
+const FISH = [
+  {name:"Плотва", price:20, xp:5, chance:20, color:"#bebe96", wmin:0.05,wmax:0.4, tackle:["float"]},
+  {name:"Окунь",  price:35, xp:8, chance:18, color:"#c88c3c", wmin:0.1, wmax:0.8, tackle:["float","spinning"]},
+  {name:"Карась", price:45, xp:10,chance:16, color:"#dcb45a", wmin:0.1, wmax:1.2, tackle:["float"]},
+  {name:"Лещ",    price:70, xp:15,chance:14, color:"#b4b478", wmin:0.3, wmax:3.0, tackle:["float","feeder"]},
+  {name:"Щука",   price:130,xp:25,chance:10, color:"#5a8246", wmin:0.5, wmax:8.0, tackle:["spinning","float"]},
+  {name:"Сом",    price:450,xp:80,chance:4,  color:"#46465a", wmin:2.0, wmax:40.0,tackle:["feeder","spinning"]},
+];
+const TACKLE = {
+  float: {name:"Поплавочная", bonus:5, cost:1},
+  feeder:{name:"Донная", bonus:10, cost:2},
+  spinning:{name:"Спиннинг", bonus:8, cost:1},
+};
+const LOCATIONS = {
+  utes: {name:"Шукшинский утёс", unlock:1, bg:"cliff", forest:true},
+  kremenskaya: {name:"Станица Кременская", unlock:5, bg:"village", forest:false},
+};
+const TIMES = [
+  {name:"Утро",  bonus:5,  mult:1.0,  skyTop:"#ff9a5a", skyBot:"#ffdcaa", waterTop:"#5a9ab4", waterBot:"#2a4a6e"},
+  {name:"День",  bonus:0,  mult:1.0,  skyTop:"#4ea4e6", skyBot:"#b4dcfa", waterTop:"#3a82ba", waterBot:"#1a3c5a"},
+  {name:"Вечер", bonus:10, mult:1.15, skyTop:"#e06c4a", skyBot:"#ffb88c", waterTop:"#685a74", waterBot:"#403c56"},
+  {name:"Ночь",  bonus:-5, mult:1.3,  skyTop:"#0e1440", skyBot:"#2a346e", waterTop:"#1e3250", waterBot:"#0a1430"},
+];
+const SHOP = [
+  {id:"rod", name:"Удочка +10%", price:400, lvl:1},
+  {id:"chum",name:"Прикормка", price:150, lvl:2},
+  {id:"cooler",name:"Холодильник", price:600, lvl:3},
+];
+
+// ================= ИГРОК =================
+let P = {
+  money:250, xp:0, level:1, bait:10, rod_bonus:0, chum:0, catch:[], capacity:10,
+  loc:"utes", tackle:"float", time:0, tick:0, hour:6, hourFloat:6,
+};
+function save(){ try{ localStorage.setItem('don_v15', JSON.stringify(P)); }catch(e){} }
+function load(){
+  const s = localStorage.getItem('don_v15');
+  if (s) try { const d = JSON.parse(s); for (const k in P) if (d[k] !== undefined) P[k] = d[k]; } catch(e){}
+}
+load();
+setInterval(save, 5000);
+
+let msgs = [];
+function say(text, color="#ffe478"){
+  msgs.push({text, color, t:160});
+  if (msgs.length > 5) msgs.shift();
+}
+
+function addXP(amount){
+  P.xp += amount;
+  while (P.xp >= 80 + P.level*60 && P.level < 20){
+    P.xp -= 80 + P.level*60; P.level++;
+    say("⬆ Уровень " + P.level + "!", "#7ef07e");
+  }
+}
+
+let minigame = null, fishAnim = [];
+function startFishing(){
+  if (minigame) return;
+  const tack = TACKLE[P.tackle];
+  if (P.bait < tack.cost){ say("Мало наживки (Кнопка 1).", "#ff8080"); return; }
+  P.bait -= tack.cost;
+  const avail = FISH.filter(f => f.tackle.includes(P.tackle));
+  let bonus = P.rod_bonus + tack.bonus + TIMES[P.time].bonus;
+  if (Math.random()*100 + bonus < 20){ minigame = { phase:"wait", timer: 90, fish:null, weight:0 }; return; }
+  let chosen = avail[Math.floor(Math.random()*avail.length)];
+  minigame = { phase:"wait", timer: 100, fish:chosen, weight:+(Math.random()*(chosen.wmax-chosen.wmin)+chosen.wmin).toFixed(2) };
+  say("Заброс...", "#c8e0ff");
+}
+
+function strike(){
+  if (!minigame) return;
+  if (minigame.phase === "wait"){ say("Рано!", "#ff8080"); minigame = null; return; }
+  if (minigame.phase === "bite" && minigame.fish){
+    const f = minigame.fish, w = minigame.weight;
+    if (P.catch.length >= P.capacity){ say("Улов полон!", "#ff8080"); minigame = null; return; }
+    P.catch.push({name:f.name, price:Math.round(f.price*(1+w/f.wmax)), weight:w, color:f.color});
+    addXP(f.xp);
+    fishAnim.push({text:"+"+f.name, x:480, y:360, t:100, color:f.color});
+    say("Поймал " + f.name, "#96ff96");
+    minigame = null;
+  }
+}
+
+function drawFishSprite(x, y, size, color){
+  ctx.save(); ctx.translate(x, y); ctx.translate(-size, -size);
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.ellipse(size, size, size, size*0.4, 0, 0, 6.28); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(size*1.8, size); ctx.lineTo(size*2.5, size*0.4); ctx.lineTo(size*2.5, size*1.6); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(size*0.5, size*0.8, size*0.15, 0, 6.28); ctx.fill();
+  ctx.fillStyle = "#000"; ctx.beginPath(); ctx.arc(size*0.45, size*0.8, size*0.07, 0, 6.28); ctx.fill();
+  ctx.restore();
+}
+
+function drawFishingScene(){
+  const t = TIMES[P.time];
+  const g = ctx.createLinearGradient(0,0,0,300);
+  g.addColorStop(0, t.skyTop); g.addColorStop(1, t.skyBot);
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,300);
+
+  const cx = W/2 + Math.cos((P.tick/1000)) * 200, cy = 150 + Math.sin((P.tick/1000)) * 50;
+  ctx.fillStyle = P.time===3 ? "#e8e8ff" : "#fffac8";
+  ctx.beginPath(); ctx.arc(cx, cy, 30, 0, 6.28); ctx.fill();
+
+  if (LOCATIONS[P.loc].forest) {
+    for (let i=0; i<15; i++){
+      ctx.fillStyle = "#2a4a2a";
+      ctx.beginPath(); ctx.moveTo(i*80-20, 300); ctx.lineTo(i*80+5, 200); ctx.lineTo(i*80+30, 300); ctx.fill();
+    }
+  }
+  ctx.fillStyle = "#5a7a4a"; ctx.fillRect(0, 300, W, 100);
+  ctx.fillStyle = "#3a4a2a"; ctx.fillRect(0, 390, W, 10);
+
+  const wg = ctx.createLinearGradient(0,400,0,H);
+  wg.addColorStop(0, t.waterTop); wg.addColorStop(1, t.waterBot);
+  ctx.fillStyle = wg; ctx.fillRect(0,400,W,H-400);
+  
+  ctx.fillStyle = "#f0c8a0"; ctx.beginPath(); ctx.arc(200,310,16,0,6.28); ctx.fill();
+  ctx.fillStyle = "#503c64"; ctx.fillRect(186,326,28,34);
+  ctx.strokeStyle = "#282828"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(230,340); ctx.lineTo(550,470); ctx.stroke();
+
+  if (minigame){
+    const fy = 470 + Math.sin(P.tick/20)*3;
+    ctx.fillStyle = minigame.phase==="bite" ? "#ff3030" : "#ff5050";
+    ctx.beginPath(); ctx.arc(550,fy,7,0,6.28); ctx.fill();
+    if(minigame.phase==="bite") { ctx.fillStyle="#ffff96"; ctx.font="bold 22px Georgia"; ctx.fillText("КЛЮЁТ!", 380, 520); }
+  } else {
+    ctx.fillStyle = "#ff5050"; ctx.beginPath(); ctx.arc(550,470,7,0,6.28); ctx.fill();
+  }
+
+  for (const fa of fishAnim){
+    fa.t--; fa.y -= 1; ctx.globalAlpha = Math.min(1, fa.t/40);
+    drawFishSprite(fa.x, fa.y, 20, fa.color);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 16px Georgia"; ctx.fillText(fa.text, fa.x - 50, fa.y - 30);
+    ctx.globalAlpha = 1;
+  }
+  fishAnim = fishAnim.filter(fa => fa.t > 0);
+
+  if (radioMsgTimer > 0) {
+    radioMsgTimer--;
+    ctx.fillStyle = "rgba(0,0,0,0.8)"; ctx.fillRect(W/2 - 200, H - 120, 400, 60);
+    ctx.strokeStyle = "#ffd76e"; ctx.strokeRect(W/2 - 200, H - 120, 400, 60);
+    ctx.fillStyle = "#ffe9a0"; ctx.font = "bold 20px Georgia"; ctx.textAlign = "center";
+    ctx.fillText(RADIO_TRACKS[currentTrack].name, W/2, H - 85);
+    ctx.textAlign = "left";
+  }
+}
+
+function drawShopScene(){
+  ctx.fillStyle = "#2a1a10"; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = "#5a3a1a"; ctx.fillRect(0, 450, W, 250);
+  ctx.fillStyle = "#ffd76e"; ctx.font = "bold 30px Georgia"; ctx.fillText("🏪 МАГАЗИН", 20, 40);
+  ctx.fillStyle = "#fff"; ctx.font = "18px Georgia"; 
+  SHOP.forEach((item,i) => { ctx.fillText(item.name + " - ₽" + item.price, 30, 100 + i*40); });
+  ctx.fillStyle = "#ff8080"; ctx.fillText("ESC — выйти", 20, H-20);
+  drawMessages();
+}
+
+function drawMarketScene(){
+  ctx.fillStyle = "#6a5030"; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = "#5a3a1a"; ctx.fillRect(0, 450, W, 250);
+  ctx.fillStyle = "#ffd76e"; ctx.font = "bold 30px Georgia"; ctx.fillText("🐟 РЫНОК", 20, 40);
+  
+  if (P.catch.length === 0) { ctx.fillStyle="#fff"; ctx.fillText("Улов пуст", 30, 100); }
+  else {
+    P.catch.forEach((f, i) => {
+      if(i>7) return;
+      ctx.fillStyle = "#fff"; ctx.font = "16px Georgia"; ctx.fillText(f.name + " - ₽" + f.price, 30, 100 + i*35);
+    });
+    ctx.fillStyle = "#3a9a3a"; ctx.fillRect(20, 400, 300, 50);
+    ctx.fillStyle = "#000"; ctx.font = "bold 20px Georgia"; ctx.fillText("ПРОДАТЬ ВСЁ", 100, 432);
+  }
+  ctx.fillStyle = "#ff8080"; ctx.font = "18px Georgia"; ctx.fillText("ESC — выйти", 20, H-20);
+  drawMessages();
+}
+
+function drawHUD(){
+  const mm = String(Math.floor((P.hourFloat % 1) * 60)).padStart(2,'0');
+  document.getElementById('hud').innerHTML =
+    `<span>Ур.${P.level}</span><span>₽${P.money}</span><span>Наживка: ${P.bait}</span><span>🕐 ${P.hour}:${mm}</span><span>${radioOn ? '📻 ВКЛ' : '📻 ВЫКЛ'}</span>`;
+}
+
+function drawMessages(){
+  document.getElementById('msg').innerHTML = msgs.slice(-4).map(m => `<div style="color:${m.color}">${m.text}</div>`).join('');
+}
+
+function loop(){
+  P.tick++;
+  P.hourFloat += 1/1800;
+  P.hour = Math.floor(P.hourFloat) % 24;
+  P.time = (P.hour >= 6 && P.hour < 12) ? 0 : (P.hour >= 12 && P.hour < 18) ? 1 : (P.hour >= 18 && P.hour < 24) ? 2 : 3;
+
+  if (shopMode) drawShopScene();
+  else if (marketMode) drawMarketScene();
+  else drawFishingScene();
+
+  drawHUD();
+  drawMessages();
+  
+  if (minigame){
+    minigame.timer--;
+    if (minigame.timer <= 0){
+      if (minigame.phase === "wait"){
+        if (minigame.fish){ minigame.phase = "bite"; minigame.timer = 90; say("🔥 КЛЮЁТ!", "#ffd76e"); }
+        else { minigame = null; say("Пусто...", "#c8c8c8"); }
+      } else { say("Упустил!", "#ff8080"); minigame = null; }
+    }
+  }
+  msgs.forEach(m => m.t--); msgs = msgs.filter(m => m.t > 0);
+  requestAnimationFrame(loop);
+}
+
+let shopMode = false, marketMode = false;
+
+cv.addEventListener('mousemove', e => {
+  const r = cv.getBoundingClientRect();
+  mouseX = (e.clientX - r.left) * (cv.width / r.width);
+  mouseY = (e.clientY - r.top) * (cv.height / r.height);
+});
+
+cv.addEventListener('click', e => {
+  if (shopMode){
+    SHOP.forEach((item, i) => {
+      const iy = 60 + i * 40; // Упрощенное меню
+      if (mouseX>20 && mouseX<400 && mouseY>iy && mouseY<iy+30){
+        if (P.money >= item.price){ P.money -= item.price; say("Куплено!", "#96ff96"); }
+        else say("Нет денег!", "#ff8080");
+      }
+    });
+  }
+  if (marketMode && P.catch.length > 0){
+    if (mouseX>20 && mouseX<320 && mouseY>400 && mouseY<450){
+      const total = P.catch.reduce((s,f)=>s+f.price,0);
+      P.money += total; P.catch = []; say("Продано за ₽"+total, "#7ef07e");
+    }
+  }
+});
+
+document.addEventListener('keydown', e => {
+  if (e.code === "Space" && !shopMode && !marketMode){ e.preventDefault(); if (minigame) strike(); else startFishing(); }
+  if (e.key === "Escape"){ shopMode = false; marketMode = false; }
+  if (e.key === "r" || e.key === "R") toggleRadio();
+  if (e.key === "n" || e.key === "N") nextTrack();
+  if (e.key === "1"){ if (P.money >= 50){ P.money -= 50; P.bait += 10; say("Куплена наживка", "#96ff96"); } else say("Нет денег!", "#ff8080"); }
+  if (e.key === "2" && P.loc === "kremenskaya"){ marketMode = true; shopMode = false; }
+  if (e.key === "4" && P.loc === "kremenskaya"){ shopMode = true; marketMode = false; }
+});
+
+// СТАРТ
+loop();
+</script>
+</body>
+</html>
